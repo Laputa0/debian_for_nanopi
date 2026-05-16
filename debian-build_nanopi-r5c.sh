@@ -130,7 +130,7 @@ function mount_rootfs(){
 	cecho title "Inatalling Debian on rootfs/..."
 	debootstrap \
 		--arch=arm64 \
-		--include=systemd-boot,systemd-boot-efi,systemd-resolved,openssh-server,bc,curl,pciutils,sudo,unzip,wget,xxd,xz-utils,zip,zstd,initramfs-tools,dbus,libpam-systemd,openssh-server,systemd-timesyncd,apparmor,apparmor-profiles,locales,grub-efi-arm64 \
+		--include=linux-image-arm64,systemd-boot,systemd-boot-efi,systemd-resolved,openssh-server,bc,curl,pciutils,sudo,unzip,wget,xxd,xz-utils,zip,zstd,initramfs-tools,dbus,libpam-systemd,openssh-server,systemd-timesyncd,apparmor,apparmor-profiles,locales,grub-efi-arm64 \
 		--exclude=dhcpcd-base,ifupdown \
 		trixie rootfs
 
@@ -141,14 +141,19 @@ function mount_rootfs(){
 	mount -v --bind /dev/pts rootfs/dev/pts
 }
 
-
 function cus_chroot(){
 	local board=$1
-	lfw='linux-firmware-20250917.tar.xz'
-	lfwbn='linux-firmware-20250917'
+	fw_link='https://mirrors.edge.kernel.org/pub/linux/kernel/firmware/'
+	fw_name=$(curl -s "$fw_link" | grep -oE 'linux-firmware-[0-9]{8}\.tar\.xz' | sort -r | head -n1)
+	fw_checksum=$(curl -s "${fw_link}sha256sums.asc"|grep "${fw_name}")
+	test -e ${fw_name} || curl -O "${fw_link}${fw_name}"
+	echo "$fw_checksum"|sha256sum --status -c - || exit 5
+
+	lfw=${fw_name}
+	lfwbn=${fw_name%.tar.xz}
 	sudo mkdir -p "rootfs/usr/lib/firmware"
 	sudo tar -C "rootfs/usr/lib/firmware" --strip-components=1 --wildcards -xavf "$lfw" \
-        "$lfwbn/arm/mali/arch10.8" \
+        "$lfwbn/arm/mali" \
         "$lfwbn/microchip" \
         "$lfwbn/nvidia/tegra124" \
         "$lfwbn/nvidia/tegra186" \
@@ -165,10 +170,11 @@ function cus_chroot(){
 	chroot rootfs /usr/bin/bash -c "sed -i 's/^#PermitRootLogin.*/PermitRootLogin yes/g' /etc/ssh/sshd_config"
 	chroot rootfs /usr/bin/bash -c "sed -i 's/^# en_US.UTF-8/en_US.UTF-8/g' /etc/locale.gen && locale-gen"
 	chroot rootfs /usr/bin/bash -c "systemd-firstboot --force --timezone=UTC --locale=en_US.UTF-8 --hostname=nanopi-r5c --setup-machine-id"
-	cp files/${board}/*.deb rootfs/tmp/linux-image.deb
-	cp files/${board}/rk3568-nanopi-r5c.dtb rootfs/boot/rk3568-nanopi-r5c.dtb
-	chroot rootfs /usr/bin/bash -c "dpkg -i /tmp/linux-image.deb"
+	#cp files/${board}/*.deb rootfs/tmp/linux-image.deb
+	#cp files/${board}/rk3568-nanopi-r5c.dtb rootfs/boot/rk3568-nanopi-r5c.dtb
+	#chroot rootfs /usr/bin/bash -c "dpkg -i /tmp/linux-image.deb"
 	chroot rootfs /usr/bin/bash -c "grub-install --target=arm64-efi --efi-directory=/boot --bootloader-id=debian --removable && update-grub"
+	#chroot rootfs /usr/bin/bash -c "grub-install /dev/disk/by-labe/EFI && update-grub"
 	install -vm644 files/${board}/hosts rootfs/etc/hosts
 	install -vm644 files/${board}/fstab rootfs/etc/fstab
 	install -vm644 files/rk3568-nanopi-r5c/myfirstboot.service rootfs/etc/systemd/system/myfirstboot.service
@@ -203,6 +209,9 @@ function main(){
 	
 	cecho title "Customize image files..."
 	cus_chroot ${board}
+
+	echo "Press..........................."
+	read
 	
 	cecho title "Writing u-boot to block..."
 	add_uboot ${image} ${board}
